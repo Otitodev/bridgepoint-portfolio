@@ -1,0 +1,203 @@
+{
+  "name": "Bridgepoint Weekly Ops Report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "1a000000-0000-0000-0000-000000000001",
+      "name": "Friday 7AM Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300],
+      "notes": "Fires every Friday at 07:00 in the instance timezone. Set the n8n instance TZ to America/New_York (Settings → Timezone) or override per-workflow."
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Maintenance Tickets",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "1a000000-0000-0000-0000-000000000002",
+      "name": "Maintenance Tickets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [480, 140],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GSHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Tenant Satisfaction",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "1a000000-0000-0000-0000-000000000003",
+      "name": "Tenant Satisfaction",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [480, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GSHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Lease Expiries",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "1a000000-0000-0000-0000-000000000004",
+      "name": "Lease Expiries",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [480, 460],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GSHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pull rows from the three sheet nodes. Each .all() returns an array of n8n items;\n// .json on each item is the row object keyed by header.\nconst tickets = $('Maintenance Tickets').all().map(i => i.json);\nconst satisfaction = $('Tenant Satisfaction').all().map(i => i.json);\nconst leases = $('Lease Expiries').all().map(i => i.json);\n\nconst urgentTickets = tickets.filter(t =>\n  String(t.Priority).toLowerCase() === 'high' ||\n  parseInt(t['Days Open'], 10) > 7\n);\n\nconst upcomingLeases = leases.filter(l =>\n  String(l['Renewal Status']).toLowerCase() !== 'renewed'\n);\n\nconst lowSatisfaction = satisfaction.filter(s =>\n  parseFloat(s.Score) < 4.0\n);\n\nconst reportDate = new Date().toISOString().split('T')[0];\n\n// Build a compact JSON blob to hand to Claude. Keeping it small keeps token cost down.\nconst payload = {\n  reportDate,\n  counts: {\n    totalTickets: tickets.length,\n    urgentTickets: urgentTickets.length,\n    lowSatisfaction: lowSatisfaction.length,\n    upcomingLeases: upcomingLeases.length\n  },\n  maintenanceTickets: tickets,\n  urgentTickets,\n  tenantSatisfaction: satisfaction,\n  leaseExpiries: upcomingLeases\n};\n\nreturn [{ json: payload }];\n"
+      },
+      "id": "1a000000-0000-0000-0000-000000000005",
+      "name": "Combine & Format",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [740, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 1024,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You are the operations analyst for Bridgepoint Commercial Realty. Generate a concise Friday morning property management report from this data. Use three sections: Open Maintenance (flag anything over 7 days open or High priority), Tenant Satisfaction (flag scores below 4.0), and Lease Expiries (flag any not yet contacted or in discussion). End with a 3-item action list for the team. Keep under 350 words. Data: \" + {{ JSON.stringify($json) }}\n    }\n  ]\n}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "1a000000-0000-0000-0000-000000000006",
+      "name": "Claude API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1000, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_ANTHROPIC_CREDENTIAL_ID",
+          "name": "Anthropic x-api-key"
+        }
+      },
+      "notes": "Create an n8n credential of type 'Header Auth' with Name=x-api-key, Value=<your Anthropic API key>. Model can be swapped to claude-opus-4-7 for higher quality."
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SLACK_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "=*🏢 Bridgepoint Weekly Property Report — {{ $('Combine & Format').item.json.reportDate }}*\n\n{{ $json.content[0].text }}\n\n_Automated report — runs every Friday at 7AM EST_",
+        "otherOptions": {}
+      },
+      "id": "1a000000-0000-0000-0000-000000000007",
+      "name": "Slack: Post Report",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [1260, 300],
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "REPLACE_WITH_SLACK_CREDENTIAL_ID",
+          "name": "Slack account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Friday 7AM Trigger": {
+      "main": [[{ "node": "Maintenance Tickets", "type": "main", "index": 0 }]]
+    },
+    "Maintenance Tickets": {
+      "main": [[{ "node": "Tenant Satisfaction", "type": "main", "index": 0 }]]
+    },
+    "Tenant Satisfaction": {
+      "main": [[{ "node": "Lease Expiries", "type": "main", "index": 0 }]]
+    },
+    "Lease Expiries": {
+      "main": [[{ "node": "Combine & Format", "type": "main", "index": 0 }]]
+    },
+    "Combine & Format": {
+      "main": [[{ "node": "Claude API", "type": "main", "index": 0 }]]
+    },
+    "Claude API": {
+      "main": [[{ "node": "Slack: Post Report", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    { "name": "bridgepoint" },
+    { "name": "reporting" }
+  ]
+}
